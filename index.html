@@ -1,0 +1,205 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WARZONE.IO: TERRITORY CONQUEST</title>
+    <style>
+        body { margin: 0; background: #07070c; color: #fff; font-family: 'Courier New', monospace; text-align: center; overflow: hidden; user-select: none; touch-action: none; }
+        h1 { font-size: 20px; color: #00ffcc; text-shadow: 0 0 10px #00ffcc; margin: 5px 0; }
+        #uiBar { width: 95%; margin: 0 auto; display: flex; justify-content: space-between; font-size: 12px; color: #ff0055; font-weight: bold; }
+        canvas { background: #11111a; display: block; border: 2px solid #00ffcc; box-shadow: 0 0 15px rgba(0,255,204,0.2); border-radius: 6px; margin: 0 auto; }
+        #joystickContainer { width: 100%; height: 130px; display: flex; justify-content: center; align-items: center; margin-top: 5px; }
+        #joystick { width: 80px; height: 80px; background: rgba(255, 0, 85, 0.2); border: 3px solid #ff0055; border-radius: 50%; position: relative; }
+        #stick { width: 34px; height: 34px; background: #00ffcc; border-radius: 50%; position: absolute; top: 23px; left: 23px; box-shadow: 0 0 8px #00ffcc; }
+        #bp { background: rgba(16, 16, 26, 0.95); border: 2px solid #ff0055; border-radius: 6px; width: 95%; margin: 5px auto; padding: 8px; box-sizing: border-box; text-align: left; }
+        .bp-row { padding: 5px; margin: 3px 0; background: #161622; border-radius: 4px; font-size: 11px; display: flex; justify-content: space-between; border-left: 4px solid #333; }
+        .unlocked { border-left-color: #00ffcc; background: rgba(0, 255, 204, 0.08); color: #00ffcc; }
+    </style>
+</head>
+<body>
+
+    <h1>WARZONE.IO 🪖</h1>
+    <div id="uiBar">
+        <span>CONQUERED: <span id="pct">0%</span></span>
+        <span>HIGH SCORE: <span id="hi">0%</span></span>
+    </div>
+
+    <canvas id="game" width="360" height="240"></canvas>
+
+    <div id="joystickContainer">
+        <div id="joystick"><div id="stick"></div></div>
+    </div>
+
+    <div id="bp">
+        <div style="display:flex; justify-content:space-between; font-size:12px; margin-bottom:4px; color:#ff0055; font-weight:bold;">
+            <span>🎖️ CONQUEST BATTLE PASS</span>
+            <span>XP: <span id="xp">0</span></span>
+        </div>
+        <div id="tier1" class="bp-row"><span>TIER 1 (0 XP)</span><strong id="s1">[🔓 RECRUIT MASK]</strong></div>
+        <div id="tier2" class="bp-row"><span>TIER 2 (150 XP)</span><strong id="s2">[🔒 URBAN CAMO]</strong></div>
+        <div id="tier3" class="bp-row"><span>TIER 3 (400 XP)</span><strong id="s3">[🔒 NEON ELITE]</strong></div>
+    </div>
+
+<script>
+    const canvas = document.getElementById("game");
+    const ctx = canvas.getContext("2d");
+
+    // GRID WORLD MATH
+    const rows = 24, cols = 36, tileSize = 10;
+    let grid = []; 
+    for(let r=0; r<rows; r++) { grid[r] = Array(cols).fill(0); }
+
+    // SPAWN BASE
+    for(let r=9; r<15; r++) { for(let c=15; c<21; c++) { grid[r][c] = 1; } }
+
+    let p = { r: 12, c: 18, x: 185, y: 125, dR: 0, dC: 0, color: "#ff0055" };
+    let trail = [];
+    let xpVal = parseInt(localStorage.getItem("io_xp")) || 0;
+    let hiScore = localStorage.getItem("io_hi") || 0;
+    let alive = true;
+    let tick = 0;
+
+    document.getElementById("hi").innerText = hiScore + "%";
+
+    // MOBILE VIRTUAL JOYSTICK LOGIC
+    const joy = document.getElementById("joystick");
+    const stick = document.getElementById("stick");
+    let joyX = 0, joyY = 0, dragging = false;
+
+    function handleMove(ex, ey) {
+        if (!dragging) return;
+        const rect = joy.getBoundingClientRect();
+        const center = { x: rect.left + 40, y: rect.top + 40 };
+        let dx = ex - center.x, dy = ey - center.y;
+        let dist = Math.sqrt(dx*dx + dy*dy);
+        if (dist > 30) { dx *= 30/dist; dy *= 30/dist; dist = 30; }
+        stick.style.transform = `translate(${dx}px, ${dy}px)`;
+
+        if (Math.abs(dx) > Math.abs(dy)) {
+            p.dC = dx > 0 ? 1 : -1; p.dR = 0;
+        } else {
+            p.dR = dy > 0 ? 1 : -1; p.dC = 0;
+        }
+    }
+
+    window.addEventListener("touchstart", (e) => { if(e.target===joy || e.target===stick) dragging = true; });
+    window.addEventListener("touchmove", (e) => { if(dragging) handleMove(e.touches[0].clientX, e.touches[0].clientY); });
+    window.addEventListener("touchend", () => { dragging = false; stick.style.transform = "translate(0px, 0px)"; });
+    
+    // PC Keyboard Backup Arrow Keys
+    window.addEventListener("keydown", (e) => {
+        if(!alive) { resetGame(); return; }
+        if(e.key === "ArrowUp") { p.dR = -1; p.dC = 0; }
+        if(e.key === "ArrowDown") { p.dR = 1; p.dC = 0; }
+        if(e.key === "ArrowLeft") { p.dR = 0; p.dC = -1; }
+        if(e.key === "ArrowRight") { p.dR = 0; p.dC = 1; }
+    });
+
+    function resetGame() {
+        for(let r=0; r<rows; r++) grid[r].fill(0);
+        for(let r=9; r<15; r++) { for(let c=15; c<21; c++) grid[r][c] = 1; }
+        p.r = 12; p.c = 18; p.x = 185; p.y = 125; p.dR = 0; p.dC = 0;
+        trail = []; alive = true; loop();
+    }
+
+    function loop() {
+        if (!alive) return;
+        tick++;
+
+        if (tick % 6 === 0) { // Game ticks
+            let nextR = p.r + p.dR, nextC = p.c + p.dC;
+
+            // Border Protection
+            if (nextR < 0 || nextR >= rows || nextC < 0 || nextC >= cols) { alive = false; }
+            else {
+                p.r = nextR; p.c = nextC;
+                p.x = p.c * tileSize + 5; p.y = p.r * tileSize + 5;
+
+                if (grid[p.r][p.c] === 1) {
+                    // Safe at home base! Fill captured trail territory
+                    if (trail.length > 0) {
+                        trail.forEach(t => { grid[t.r][t.c] = 1; xpVal += 2; });
+                        trail = [];
+                        localStorage.setItem("io_xp", xpVal);
+                        updateBP();
+                    }
+                } else {
+                    // Out in danger zone drawing trail
+                    if (trail.some(t => t.r === p.r && t.c === p.c)) {
+                        alive = false; // Crashed into own trail! Game over
+                    } else {
+                        trail.push({ r: p.r, c: p.c });
+                    }
+                }
+            }
+        }
+
+        // DRAW GRAPHICS
+        ctx.clearRect(0, 0, 360, 240);
+
+        // Draw Map Tiles
+        for(let r=0; r<rows; r++) {
+            for(let c=0; c<cols; c++) {
+                if (grid[r][c] === 1) {
+                    ctx.fillStyle = "rgba(0, 255, 204, 0.25)"; // Captured Base
+                    ctx.fillRect(c*tileSize, r*tileSize, tileSize-1, tileSize-1);
+                } else {
+                    ctx.fillStyle = "#161626"; // Empty Map Grid
+                    ctx.fillRect(c*tileSize, r*tileSize, tileSize-1, tileSize-1);
+                }
+            }
+        }
+
+        // Draw Current Active Trail
+        ctx.fillStyle = "#ff0055";
+        trail.forEach(t => ctx.fillRect(t.c*tileSize, t.r*tileSize, tileSize-1, tileSize-1));
+
+        // Draw Player Actor Block
+        ctx.fillStyle = p.color;
+        ctx.fillRect(p.c*tileSize, p.r*tileSize, tileSize, tileSize);
+
+        // Calculate % Conquered Math
+        let flat = grid.flat().filter(v => v === 1).length;
+        let scorePct = Math.round((flat / (rows * cols)) * 100);
+        document.getElementById("pct").innerText = scorePct + "%";
+
+        if (scorePct > hiScore) {
+            hiScore = scorePct;
+            localStorage.setItem("io_hi", hiScore);
+            document.getElementById("hi").innerText = hiScore + "%";
+        }
+
+        if (!alive) {
+            ctx.fillStyle = "rgba(7,7,12,0.9)"; ctx.fillRect(0,0,360,240);
+            ctx.fillStyle = "#ff0055"; ctx.font = "bold 18px Courier";
+            ctx.fillText("ELIMINATED", 120, 110);
+            ctx.fillStyle = "#fff"; ctx.font = "10px Courier";
+            ctx.fillText("MOVE JOYSTICK TO RESPOND/PLAY AGAIN", 80, 140);
+            joy.addEventListener("touchstart", resetGame, {once:true});
+            joy.addEventListener("mousedown", resetGame, {once:true});
+        }
+
+        requestAnimationFrame(loop);
+    }
+
+    function updateBP() {
+        document.getElementById("xp").innerText = xpVal;
+        document.getElementById("tier1").className = "bp-row unlocked";
+        if (xpVal >= 150) {
+            document.getElementById("tier2").className = "bp-row unlocked";
+            document.getElementById("s2").innerText = "🔓 URBAN CAMO MASK";
+            if(xpVal < 400) p.color = "#edaf11";
+        }
+        if (xpVal >= 400) {
+            document.getElementById("tier3").className = "bp-row unlocked";
+            document.getElementById("s3").innerText = "🔓 NEON OVERLORD ACTIVE";
+            p.color = "#00ffcc";
+        }
+    }
+
+    updateBP();
+    loop();
+</script>
+</body>
+</html>
